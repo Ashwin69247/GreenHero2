@@ -21,7 +21,7 @@
     founder: {
       label: 'Founder', name: 'Founder workspace', avatar: 'F',
       intro: 'Monitor the marketplace through food rescue, partner and outlet sales, unsold bundles, donations and reports.',
-      metrics: [['Food rescued','Impact overview','View quantity and estimated value'],['Partner & outlet sales','Marketplace performance','Compare sales by partner and outlet'],['Reports','Operational insights','Review unsold food and completed donations']],
+      metrics: [['Food rescued','Impact overview','View quantity and estimated value'],['Partner & outlet sales','Marketplace performance','Compare sales by partner and outlet']],
       nav: [['Overview','⌂'],['Food rescued','♧'],['Partner & outlet sales','▤'],['Unsold food & donations','♡']]
     }
   };
