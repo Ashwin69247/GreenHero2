@@ -346,15 +346,43 @@
     });
   };
 
-  /* ===== AD6: Promotion codes ===== */
+  /* ===== AD6: Promotion codes + Lucky Draw ===== */
   pages['Promotion codes'] = ({ content }) => {
+    // Keep winner history in the same localStorage-backed shared state.
+    S().luckyDrawWinners ||= [];
+
+    const eligibleOrders = S().orders.filter(o =>
+      o.status !== 'Cancelled' &&
+      o.payment?.status === 'Verified' &&
+      (Number(o.subtotal || 0) - Number(o.discount || 0)) >= GH.LUCKY_DRAW_MIN
+    );
+    const winnerIds = S().luckyDrawWinners.map(w => w.orderId);
+    const availableForDraw = eligibleOrders.filter(o => !winnerIds.includes(o.id));
+
     content.innerHTML = head('Promotion codes', 'Create and update promotion codes, and activate or deactivate them. Customers can only use a code that is active, within its dates and under its usage limit.') + `
       ${noticeHtml()}
       <div class="gh-panel-head gh-bare"><span class="gh-hint">${S().promos.length} codes</span><button class="gh-btn" id="prNew">＋ Create promotion code</button></div>
       <div id="prForm"></div>
       <section class="gh-panel"><div class="gh-table-wrap"><table class="gh-table"><thead><tr><th>Code</th><th>Discount</th><th class="gh-num">Min. spend</th><th>Applies to</th><th>Valid</th><th class="gh-num">Used</th><th>Status</th><th></th></tr></thead><tbody>
         ${S().promos.map((p, i) => `<tr><td><strong>${esc(p.code)}</strong><br><small>${esc(p.description)}</small></td><td>${p.type === 'percent' ? p.value + '%' : RM(p.value)} off</td><td class="gh-num">${RM(p.minSpend)}</td><td>${esc(p.fulfilment === 'All' ? 'All orders' : p.fulfilment)}</td><td>${fmtDate(p.start)}<br><small>to ${fmtDate(p.end)}</small></td><td class="gh-num">${p.used} / ${p.limit}</td><td>${badge(GH.promoState(p))}</td><td class="gh-nowrap"><button class="gh-link" data-edit="${i}">Edit</button> · <button class="gh-link" data-toggle="${i}">${p.active ? 'Deactivate' : 'Activate'}</button></td></tr>`).join('')}
-      </tbody></table></div></section>`;
+      </tbody></table></div></section>
+
+      <section class="gh-panel">
+        <div class="gh-panel-head"><h2>Lucky Draw Management</h2><span class="gh-hint">Minimum spend: ${RM(GH.LUCKY_DRAW_MIN)}</span></div>
+        <p class="gh-hint">Only orders with verified payment, not cancelled, and with a food subtotal after discount of at least ${RM(GH.LUCKY_DRAW_MIN)} qualify. Delivery fees are excluded.</p>
+        <div class="gh-panel-head gh-bare"><strong>Eligible orders</strong><span class="gh-hint">${eligibleOrders.length} eligible</span></div>
+        <div class="gh-table-wrap"><table class="gh-table"><thead><tr><th>Order ID</th><th>Customer</th><th>Date</th><th class="gh-num">Qualifying amount</th><th>Payment</th><th>Order status</th></tr></thead><tbody>
+          ${eligibleOrders.length ? eligibleOrders.map(o => `<tr><td><strong>${esc(o.id)}</strong></td><td>${esc(o.customer)}</td><td>${fmtDate(o.date)}</td><td class="gh-num">${RM(Number(o.subtotal || 0) - Number(o.discount || 0))}</td><td>${badge(o.payment.status)}</td><td>${badge(o.status)}</td></tr>`).join('') : '<tr><td colspan="6">No eligible orders at the moment.</td></tr>'}
+        </tbody></table></div>
+        <div class="gh-actions"><button class="gh-btn" id="drawWinner" ${availableForDraw.length ? '' : 'disabled'}>Draw Lucky Winner</button><span class="gh-hint">${availableForDraw.length} order(s) available for a new draw</span></div>
+      </section>
+
+      <section class="gh-panel">
+        <h2>Previous Lucky Draw Winners</h2>
+        <div class="gh-table-wrap"><table class="gh-table"><thead><tr><th>Order ID</th><th>Winner</th><th class="gh-num">Qualifying amount</th><th>Draw date & time</th></tr></thead><tbody>
+          ${S().luckyDrawWinners.length ? S().luckyDrawWinners.map(w => `<tr><td>${esc(w.orderId)}</td><td><strong>${esc(w.customer)}</strong></td><td class="gh-num">${RM(w.amount)}</td><td>${esc(w.drawnAt)}</td></tr>`).join('') : '<tr><td colspan="4">No winners have been selected yet.</td></tr>'}
+        </tbody></table></div>
+      </section>`;
     const form = p => {
       const host = content.querySelector('#prForm');
       host.innerHTML = `<form class="gh-panel gh-subform" novalidate><h2>${p ? `Edit ${esc(p.code)}` : 'New promotion code'}</h2><div class="gh-msg"></div>
@@ -398,6 +426,35 @@
     content.querySelector('#prNew').onclick = () => form();
     content.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => form(S().promos[b.dataset.edit]));
     content.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => { const p = S().promos[b.dataset.toggle]; p.active = !p.active; GH.save(); done('Promotion codes', `<strong>${p.code} ${p.active ? 'activated' : 'deactivated'}.</strong>${p.active && GH.promoState(p) !== 'Active' ? ` It is switched on but customers still cannot use it: ${GH.promoState(p).toLowerCase()}.` : ''}`); });
+
+    content.querySelector('#drawWinner').onclick = () => {
+      // Recheck eligibility at draw time in case order/payment data changed.
+      const previousWinnerIds = S().luckyDrawWinners.map(w => w.orderId);
+      const candidates = S().orders.filter(o =>
+        o.status !== 'Cancelled' &&
+        o.payment?.status === 'Verified' &&
+        (Number(o.subtotal || 0) - Number(o.discount || 0)) >= GH.LUCKY_DRAW_MIN &&
+        !previousWinnerIds.includes(o.id)
+      );
+
+      if (!candidates.length) {
+        done('Promotion codes', '<strong>No eligible orders are available for a new draw.</strong>', 'warning');
+        return;
+      }
+
+      const winner = candidates[Math.floor(Math.random() * candidates.length)];
+      const qualifyingAmount = Number(winner.subtotal || 0) - Number(winner.discount || 0);
+
+      S().luckyDrawWinners.unshift({
+        orderId: winner.id,
+        customer: winner.customer,
+        amount: Number(qualifyingAmount.toFixed(2)),
+        drawnAt: `${today()} ${nowHM()}`
+      });
+
+      GH.save();
+      done('Promotion codes', `<strong>Lucky Draw winner: ${esc(winner.customer)}!</strong> Order ${esc(winner.id)} with a qualifying amount of ${RM(qualifyingAmount)}.`);
+    };
   };
 
   /* ===== AD7: Commission rates ===== */
